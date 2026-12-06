@@ -1,0 +1,10 @@
+[
+  {"id":"Ori","name":"Orion","description":"Orion, the Hunter, is marked by a belt of three bright stars. Betelgeuse and Rigel mark opposite corners of the familiar figure.","paths":[[27989,26727,26311,25930,24436],[27989,26207,24436],[26727,27366,25930]]},
+  {"id":"UMa","name":"Ursa Major","description":"The Great Bear contains the Big Dipper, a seven-star pattern also known as the Plough.","paths":[[67301,65378,62956,59774,54061,53910,58001,59774]]},
+  {"id":"UMi","name":"Ursa Minor","description":"The Little Bear contains the Little Dipper. Polaris, at the tip of its handle, lies close to the north celestial pole.","paths":[[11767,85822,82080,77055,79822,75097,72607,77055]]},
+  {"id":"Cas","name":"Cassiopeia","description":"Named for a mythological queen, Cassiopeia is recognizable by five bright stars that form a W or an M as the sky turns.","paths":[[746,3179,4427,6686,8886]]},
+  {"id":"Cyg","name":"Cygnus","description":"The Swan lies along the Milky Way. Its brightest star, Deneb, is one of the three stars of the Summer Triangle.","paths":[[102098,100453,98110],[102488,100453,95947]]},
+  {"id":"Sco","name":"Scorpius","description":"The Scorpion has a long, curved tail. The reddish star Antares marks its heart.","paths":[[78820,78401,80763,81266,82396,82514,82729,84143,86228,87073,86670,85927,85696],[78401,78265]]},
+  {"id":"Cru","name":"Crux","description":"Crux contains the Southern Cross. Its long axis helps locate the south celestial pole.","paths":[[60718,61084],[62434,59747]]},
+  {"id":"Cen","name":"Centaurus","description":"The Centaur is a southern constellation that contains Alpha Centauri, the closest star system to the Sun.","paths":[[71683,68702,66657,68002],[66657,61932,60823]]}
+]
