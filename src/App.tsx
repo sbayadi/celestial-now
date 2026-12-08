@@ -1,7 +1,7 @@
 import * as RadioGroup from '@radix-ui/react-radio-group'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router'
-import { cities, currentObservationLocation, type ObservationLocation } from './observation'
+import { cities, currentObservationLocation, observationTime, resolveObservationTime, type ObservationLocation } from './observation'
 import { HoroscopeCard } from './HoroscopeCard'
 import { Profile } from './Profile'
 import { isZodiacSign, type ZodiacSign } from './data/horoscopes'
@@ -11,7 +11,7 @@ import { demoSessionKey, profileData, profileStorageKey, readDemoProfile, type D
 const AtlasObservation = lazy(() => import('./AtlasObservation'))
 
 const projections = ['Circular', 'Panoramic'] as const
-const timeModes = ['Now', 'Tonight'] as const
+const timeModes = ['Now', 'Tonight', 'Custom'] as const
 const currentLocationOption = 'current-location'
 const locationErrors: Record<number, string> = {
   1: 'Location access was denied or blocked. Allow access in your browser settings or choose a city.',
@@ -135,6 +135,21 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
   const { currentLocation, cityId } = locationSelection
   const location = currentLocation?.location ?? cities.find(({ id }) => id === cityId)
   const observationNow = currentLocation && currentLocation.acquiredAt > now ? currentLocation.acquiredAt : now
+  const localNow = location ? observationTime(observationNow, location.timeZone, 'Now') : null
+  const [custom, setCustom] = useState<{ date: string; time: string } | null>(null)
+  const [chosenOffset, setChosenOffset] = useState('')
+  const civil = custom ?? {
+    date: localNow?.toISODate() ?? '',
+    time: localNow?.toFormat('HH:mm') ?? '',
+  }
+  const customTime = time === 'Custom' && location
+    ? resolveObservationTime(civil.date, civil.time, location.timeZone) : null
+  const candidates = customTime?.candidates ?? []
+  const offsetKey = `${location?.timeZone}/${civil.date}/${civil.time}/`
+  const instant = customTime
+    ? candidates.length === 1 ? candidates[0]
+      : candidates.find((candidate) => offsetKey + candidate.offset === chosenOffset)
+    : location ? observationTime(observationNow, location.timeZone, time) : null
 
   return (
     <section aria-labelledby="atlas-title">
@@ -142,24 +157,62 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
         <h1 id="atlas-title">Sky Atlas</h1>
         <div className="atlas-controls">
           <LocationSelector {...locationSelection} onCityChange={(id) => {
+            if (time === 'Custom' && !custom && localNow) setCustom(civil)
             locationSelection.onCityChange(id)
             setNow(new Date())
           }} />
           <SegmentedControl label="View" options={projections} value={projection} onChange={onProjectionChange} />
           <SegmentedControl label="Time" options={timeModes} value={time} onChange={(mode) => {
+            if (mode === 'Custom' && !custom && localNow) setCustom(civil)
             onTimeChange(mode)
             setNow(new Date())
           }} />
         </div>
       </div>
       <p className="location-feedback" role="status">{locationSelection.message}</p>
-      {location ? (
-        <Suspense fallback={<p role="status">Calculating sky positions…</p>}>
-          <AtlasObservation location={location} mode={time} now={observationNow} projection={projection} />
-        </Suspense>
-      ) : (
-        <p className="atlas-message">Use your location or choose a city to calculate sky positions.</p>
+      {customTime && (
+        <div className="custom-observation">
+          <div className="atlas-controls">
+            <label className="control">
+              <span className="control-label">Date</span>
+              <input className="control-select" type="date" value={civil.date}
+                onInput={(event) => setCustom({ ...civil, date: event.currentTarget.value })} />
+            </label>
+            <label className="control">
+              <span className="control-label">Time</span>
+              <input className="control-select" type="time" value={civil.time}
+                onInput={(event) => setCustom({ ...civil, time: event.currentTarget.value })} />
+            </label>
+            {candidates.length > 1 && (
+              <label className="control">
+                <span className="control-label">UTC offset</span>
+                <select className="control-select" value={instant ? chosenOffset : ''}
+                  onChange={(event) => setChosenOffset(event.target.value)}>
+                  <option value="" disabled>Choose an offset</option>
+                  {candidates.map((candidate) => (
+                    <option key={candidate.offset} value={offsetKey + candidate.offset}>
+                      UTC{candidate.toFormat('ZZ')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="location-feedback">Local time · {location?.timeZone}</p>
+          {customTime.error && <p className="location-feedback" role="alert">{customTime.error}</p>}
+          {candidates.length > 1 && !instant && (
+            <p className="location-feedback" role="status">This local time occurs twice. Choose a UTC offset.</p>
+          )}
+        </div>
       )}
+      {location && instant && (
+        <Suspense fallback={<p role="status">Calculating sky positions…</p>}>
+          <AtlasObservation key={`${location.latitude}/${location.longitude}/${location.timeZone}/${time}/${instant.toMillis()}`}
+            location={location} baseTime={instant} projection={projection}
+            onShowPanorama={() => onProjectionChange('Panoramic')} />
+        </Suspense>
+      )}
+      {!location && <p className="atlas-message">Use your location or choose a city to calculate sky positions.</p>}
     </section>
   )
 }

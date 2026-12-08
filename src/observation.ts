@@ -39,3 +39,22 @@ export function observationTime(now: Date, timeZone: string, mode: string) {
   const evening = localNow.set({ hour: 22, minute: 0, second: 0, millisecond: 0 })
   return evening < localNow ? evening.plus({ days: 1 }) : evening
 }
+
+export function resolveObservationTime(date: string, time: string, zone: string) {
+  const civil = `${date}T${time}`
+  const local = DateTime.fromISO(civil, { zone })
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(civil) || !local.isValid) {
+    return { candidates: [], error: 'Enter a valid date and time.' }
+  }
+  if (local.toFormat("yyyy-MM-dd'T'HH:mm") !== civil) {
+    return { candidates: [], error: 'This local time did not occur because the city’s clocks changed.' }
+  }
+  return { candidates: local.getPossibleOffsets().sort((a, b) => a.toMillis() - b.toMillis()), error: '' }
+}
+
+export function eveningWindow(time: DateTime) {
+  const date = time.hour < 6 ? time.minus({ days: 1 }) : time
+  const start = date.set({ hour: 18, minute: 0, second: 0, millisecond: 0 })
+  const end = start.plus({ days: 1 }).set({ hour: 6 })
+  return { start, end }
+}
