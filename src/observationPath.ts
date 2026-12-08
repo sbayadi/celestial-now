@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon'
 import { eveningWindow, type ObservationLocation } from './observation'
-import { objectPositionAt, type TrackableObject } from './sky'
+import { eveningCandidates, objectPositionAt, type TrackableObject } from './sky'
 
 export function calculateObservationPath(location: ObservationLocation, object: TrackableObject, baseTime: DateTime) {
   const { start, end } = eveningWindow(baseTime)
@@ -41,6 +41,16 @@ export function calculateObservationPath(location: ObservationLocation, object: 
     samples: [...samples, ...peaks].sort((a, b) => a.millis - b.millis),
     visible: [...samples, ...peaks].some(({ altitude }) => altitude > 0),
   }
+}
+
+export function tonightTargets(location: ObservationLocation, baseTime: DateTime) {
+  return eveningCandidates().map(({ object, name }) => {
+    const path = calculateObservationPath(location, object, baseTime)
+    const peak = path.samples.reduce((highest, point) => point.altitude > highest.altitude ? point : highest)
+    return { object, name, path, peak }
+  }).filter(({ peak }) => peak.altitude >= 15)
+    .sort((a, b) => b.peak.altitude - a.peak.altitude || a.name.localeCompare(b.name, 'en'))
+    .slice(0, 5)
 }
 
 export function pathTimeLabel(time: DateTime) {

@@ -2,6 +2,7 @@ import * as RadioGroup from '@radix-ui/react-radio-group'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router'
 import { cities, currentObservationLocation, observationTime, resolveObservationTime, type ObservationLocation } from './observation'
+import { readSharedSky } from './shareSky'
 import { HoroscopeCard } from './HoroscopeCard'
 import { Profile } from './Profile'
 import { isZodiacSign, type ZodiacSign } from './data/horoscopes'
@@ -124,7 +125,7 @@ function Home({ locationSelection, sign, onSignChange }: {
   )
 }
 
-function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onTimeChange }: {
+function SkyAtlas({ locationSelection, projection, onProjectionChange, time: preferredTime, onTimeChange }: {
   locationSelection: LocationSelection
   projection: (typeof projections)[number]
   onProjectionChange: (value: string) => void
@@ -132,13 +133,21 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
   onTimeChange: (value: string) => void
 }) {
   const [now, setNow] = useState(() => new Date())
-  const { currentLocation, cityId } = locationSelection
+  const { search } = useLocation()
+  const [shared, setShared] = useState(() => readSharedSky(search))
+  const { currentLocation, cityId } = shared
+    ? { currentLocation: null, cityId: shared.city.id }
+    : locationSelection
+  const time = shared ? 'Custom' : preferredTime
   const location = currentLocation?.location ?? cities.find(({ id }) => id === cityId)
   const observationNow = currentLocation && currentLocation.acquiredAt > now ? currentLocation.acquiredAt : now
   const localNow = location ? observationTime(observationNow, location.timeZone, 'Now') : null
   const [custom, setCustom] = useState<{ date: string; time: string } | null>(null)
   const [chosenOffset, setChosenOffset] = useState('')
-  const civil = custom ?? {
+  const civil = (shared && {
+    date: shared.instant.toISODate() ?? '',
+    time: shared.instant.toFormat('HH:mm'),
+  }) ?? custom ?? {
     date: localNow?.toISODate() ?? '',
     time: localNow?.toFormat('HH:mm') ?? '',
   }
@@ -146,23 +155,35 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
     ? resolveObservationTime(civil.date, civil.time, location.timeZone) : null
   const candidates = customTime?.candidates ?? []
   const offsetKey = `${location?.timeZone}/${civil.date}/${civil.time}/`
-  const instant = customTime
+  const instant = shared?.instant ?? (customTime
     ? candidates.length === 1 ? candidates[0]
       : candidates.find((candidate) => offsetKey + candidate.offset === chosenOffset)
-    : location ? observationTime(observationNow, location.timeZone, time) : null
+    : location ? observationTime(observationNow, location.timeZone, time) : null)
+
+  function dismissShared() {
+    if (!shared) return
+    setCustom(civil)
+    setChosenOffset(offsetKey + shared.instant.offset)
+    locationSelection.onCityChange(shared.city.id)
+    onTimeChange('Custom')
+    setShared(null)
+  }
 
   return (
     <section aria-labelledby="atlas-title">
       <div className="atlas-header">
         <h1 id="atlas-title">Sky Atlas</h1>
         <div className="atlas-controls">
-          <LocationSelector {...locationSelection} onCityChange={(id) => {
+          <LocationSelector {...locationSelection} cityId={cityId} currentLocation={currentLocation}
+            onLocate={() => { dismissShared(); locationSelection.onLocate() }} onCityChange={(id) => {
+            dismissShared()
             if (time === 'Custom' && !custom && localNow) setCustom(civil)
             locationSelection.onCityChange(id)
             setNow(new Date())
           }} />
           <SegmentedControl label="View" options={projections} value={projection} onChange={onProjectionChange} />
           <SegmentedControl label="Time" options={timeModes} value={time} onChange={(mode) => {
+            dismissShared()
             if (mode === 'Custom' && !custom && localNow) setCustom(civil)
             onTimeChange(mode)
             setNow(new Date())
@@ -176,18 +197,18 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
             <label className="control">
               <span className="control-label">Date</span>
               <input className="control-select" type="date" value={civil.date}
-                onInput={(event) => setCustom({ ...civil, date: event.currentTarget.value })} />
+                onInput={(event) => { dismissShared(); setCustom({ ...civil, date: event.currentTarget.value }) }} />
             </label>
             <label className="control">
               <span className="control-label">Time</span>
               <input className="control-select" type="time" value={civil.time}
-                onInput={(event) => setCustom({ ...civil, time: event.currentTarget.value })} />
+                onInput={(event) => { dismissShared(); setCustom({ ...civil, time: event.currentTarget.value }) }} />
             </label>
             {candidates.length > 1 && (
               <label className="control">
                 <span className="control-label">UTC offset</span>
-                <select className="control-select" value={instant ? chosenOffset : ''}
-                  onChange={(event) => setChosenOffset(event.target.value)}>
+                <select className="control-select" value={instant ? offsetKey + instant.offset : ''}
+                  onChange={(event) => { dismissShared(); setChosenOffset(event.target.value) }}>
                   <option value="" disabled>Choose an offset</option>
                   {candidates.map((candidate) => (
                     <option key={candidate.offset} value={offsetKey + candidate.offset}>
@@ -209,6 +230,7 @@ function SkyAtlas({ locationSelection, projection, onProjectionChange, time, onT
         <Suspense fallback={<p role="status">Calculating sky positions…</p>}>
           <AtlasObservation key={`${location.latitude}/${location.longitude}/${location.timeZone}/${time}/${instant.toMillis()}`}
             location={location} baseTime={instant} projection={projection}
+            cityId={currentLocation ? '' : cityId} initialSelection={shared?.selection}
             onShowPanorama={() => onProjectionChange('Panoramic')} />
         </Suspense>
       )}
@@ -304,7 +326,7 @@ function ProfileSession({ profileId, onSessionChange, onDataCleared }: {
   }
 
   const locationSelection = { cityId, currentLocation, pending, message, onCityChange: selectCity, onLocate: locate }
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const home = <Home locationSelection={locationSelection} sign={sign} onSignChange={setSign} />
   const mainRef = useRef<HTMLElement>(null)
   const previousPath = useRef(pathname)
@@ -334,7 +356,7 @@ function ProfileSession({ profileId, onSessionChange, onDataCleared }: {
         <Routes>
           <Route path="/" element={home} />
           <Route path="/atlas" element={
-            <SkyAtlas locationSelection={locationSelection} projection={projection} onProjectionChange={setProjection}
+            <SkyAtlas key={search} locationSelection={locationSelection} projection={projection} onProjectionChange={setProjection}
               time={time} onTimeChange={setTime} />
           } />
           <Route path="/profile" element={

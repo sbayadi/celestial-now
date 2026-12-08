@@ -39,6 +39,25 @@ type Location = Pick<ObservationLocation, 'latitude' | 'longitude'>
 export type TrackableObject = { type: 'star'; id: number }
   | { type: 'body'; id: (typeof solarSystemBodies)[number]['id'] }
 
+export type SkySelection = TrackableObject | { type: 'constellation'; id: string }
+
+export function catalogSelection(key: string): SkySelection | null {
+  const star = catalog.find(({ id }) => key === 'star:' + id)
+  if (star) return { type: 'star', id: star.id }
+  const body = solarSystemBodies.find(({ id }) => key === 'body:' + id)
+  if (body) return { type: 'body', id: body.id }
+  const constellation = constellations.find(({ id }) => key === 'constellation:' + id)
+  return constellation ? { type: 'constellation', id: constellation.id } : null
+}
+
+export function eveningCandidates(): { object: TrackableObject; name: string }[] {
+  return [
+    ...solarSystemBodies.map(({ id }) => ({ object: { type: 'body' as const, id }, name: id })),
+    ...catalog.filter(({ magnitude, name }) => magnitude <= 2.5 && !/^(HIP|HYG) /.test(name))
+      .map(({ id, name }) => ({ object: { type: 'star' as const, id }, name })),
+  ]
+}
+
 function starPosition(star: (typeof catalog)[number], time: ReturnType<typeof MakeTime>,
   rotation: ReturnType<typeof Rotation_EQJ_HOR>) {
   const { direction, ...details } = star
