@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { observationTime, type ObservationLocation } from './observation'
-import { calculateSky } from './sky'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import type { DateTime } from 'luxon'
+import { sharedSkyUrl } from './shareSky'
+import type { ObservationLocation } from './observation'
+import { calculateObservationPath, pathTimeLabel, tonightTargets } from './observationPath'
+import { calculateSky, type SkySelection } from './sky'
 import { SkyDiagnostics } from './SkyDiagnostics'
 import { initialCamera, perspective, skyViewport, turnCamera, zoomCamera, type Camera } from './perspective'
 import { constellationSegments } from './constellationFigures'
-import { clipDirections, horizontalPosition, interpolateDirection, type DirectionSegment } from './skySegments'
+import { clipDirections, horizontalDirection, horizontalPosition, interpolateDirection, type DirectionSegment } from './skySegments'
 
 const center = 270
 const horizonRadius = 234
@@ -20,8 +23,6 @@ type Star = ReturnType<typeof calculateSky>['stars'][number]
 type SolarSystemBody = ReturnType<typeof calculateSky>['bodies'][number]
 type PositionedObject = Star | SolarSystemBody
 type Point = { x: number; y: number }
-type Selection = { type: 'star'; id: number } | { type: 'body'; id: SolarSystemBody['id'] }
-  | { type: 'constellation'; id: string }
 type Label = Point & { width: number }
 
 function circularPoint(angle: number, radius: number) {
@@ -87,21 +88,40 @@ function labelPosition(name: string, { x, y }: Point, obstacles: (Point & { marg
   return position && { ...position, width }
 }
 
-export default function AtlasObservation({ location, mode, now, projection }: {
+export default function AtlasObservation({ location, baseTime, projection, onShowPanorama, cityId, initialSelection }: {
   location: ObservationLocation
-  mode: string
-  now: Date
+  baseTime: DateTime
   projection: string
+  onShowPanorama: () => void
+  cityId: string
+  initialSelection?: SkySelection
 }) {
-  const [selection, setSelection] = useState<Selection | null>(null)
+  const [selection, setSelection] = useState<SkySelection | null>(initialSelection ?? null)
+  const [shareMessage, setShareMessage] = useState('')
+  const [copyableUrl, setCopyableUrl] = useState('')
+  const tonight = useMemo(() => tonightTargets(location, baseTime), [location, baseTime])
+  const [path, setPath] = useState<ReturnType<typeof calculateObservationPath> | null>(null)
+  const [pathMillis, setPathMillis] = useState(0)
+
+  function selectObject(next: SkySelection) {
+    setShareMessage('')
+    setCopyableUrl('')
+    if (next.type !== selection?.type || next.id !== selection.id) setPath(null)
+    setSelection(next)
+  }
   const [camera, setCamera] = useState<Camera | null>(null)
   const chartRef = useRef<SVGSVGElement>(null)
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
   const panoramic = projection === 'Panoramic'
+  const activePath = panoramic ? path : null
+  useLayoutEffect(() => {
+    if (!panoramic) setPath(null)
+  }, [panoramic])
+  const observationMillis = activePath ? pathMillis : baseTime.toMillis()
   const result = useMemo(() => {
     try {
-      const time = observationTime(now, location.timeZone, mode)
+      const time = baseTime.plus({ milliseconds: observationMillis - baseTime.toMillis() })
       const sky = calculateSky(location, time.toJSDate())
       const visible = sky.stars.filter((star) => star.aboveHorizon)
       const selectable = visible
@@ -116,7 +136,7 @@ export default function AtlasObservation({ location, mode, now, projection }: {
     } catch {
       return null
     }
-  }, [location, mode, now])
+  }, [location, baseTime, observationMillis])
 
   const startingCamera = result?.startingCamera ?? initialCamera
   const view = camera ?? startingCamera
@@ -174,6 +194,65 @@ export default function AtlasObservation({ location, mode, now, projection }: {
   const cameraView = panoramic ? perspective(view) : null
   const project = cameraView?.project ?? projectCircular
   const bounds = panoramic ? skyViewport : { width: 540, height: 540 }
+
+  function aimAt(position: Pick<Star, 'azimuth' | 'altitude'>) {
+    setCamera({ ...view, azimuth: position.azimuth, altitude: Math.min(88, Math.max(5, position.altitude)) })
+  }
+
+  function showPath() {
+    if (!selection || selection.type === 'constellation') return
+    openPath(calculateObservationPath(location, selection, baseTime))
+  }
+
+  function openPath(next: ReturnType<typeof calculateObservationPath>, preferredMillis?: number) {
+    const millis = preferredMillis ?? baseTime.toMillis()
+    const initialMillis = millis >= next.start.toMillis() && millis <= next.end.toMillis()
+      ? next.start.toMillis() + Math.floor((millis - next.start.toMillis()) / 60_000) * 60_000
+      : next.start.toMillis()
+    const initial = next.positionAt(initialMillis)
+    const target = initial.altitude > 0 ? initial : next.samples.find(({ altitude }) => altitude > 0)
+    if (target) aimAt(target)
+    setPathMillis(initialMillis)
+    setPath(next)
+    onShowPanorama()
+  }
+
+  async function shareSky() {
+    setCopyableUrl('')
+    if (!cityId) {
+      setShareMessage('Choose a city from the location list to share this sky.')
+      return
+    }
+    if (!selection) {
+      setShareMessage('Select an object to share this sky.')
+      return
+    }
+    const url = sharedSkyUrl(cityId, time, selection)
+    try {
+      await navigator.clipboard.writeText(url)
+      setShareMessage('Sky link copied.')
+    } catch {
+      setShareMessage('Copy the sky link from the field below.')
+      setCopyableUrl(url)
+    }
+  }
+
+  function scrubPath(millis: number) {
+    setShareMessage('')
+    setCopyableUrl('')
+    if (!activePath) return
+    const position = activePath.positionAt(millis)
+    const point = cameraView?.project(position)
+    if (position.altitude > 0 && (!point || point.x < 18 || point.x > bounds.width - 18)) aimAt(position)
+    setPathMillis(millis)
+  }
+
+  const pathLines = activePath && cameraView ? activePath.samples.slice(1).flatMap((point, index) => {
+    const line = cameraView.projectSegment([
+      horizontalDirection(activePath.samples[index]), horizontalDirection(point),
+    ])
+    return line ? [`M ${line[0].x},${line[0].y} L ${line[1].x},${line[1].y}`] : []
+  }).join(' ') : ''
   const chartDirections = cameraView ? directions.flatMap(({ label }, index) => {
     const point = project({ azimuth: index * 90, altitude: 0 })
     if (!point || point.x < 12 || point.x > bounds.width - 12 ||
@@ -257,6 +336,31 @@ export default function AtlasObservation({ location, mode, now, projection }: {
         </time> · {location.timeZone}
         {location.timeZoneNote && <> · {location.timeZoneNote}</>}
       </p>
+      <div className="atlas-evening">
+        <section aria-labelledby="tonight-title">
+          <h2 id="tonight-title">What to watch tonight</h2>
+          {tonight.length ? (
+            <ul className="tonight-targets">
+              {tonight.map(({ object, name, path, peak }) => (
+                <li key={object.type + ':' + object.id}>
+                  <button className="location-button" type="button" onClick={() => {
+                    selectObject(object)
+                    openPath(path, peak.millis)
+                  }}>
+                    {name} <span>· {Math.round(peak.altitude)}° peak</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p>No targets reach 15° above the horizon during this evening.</p>}
+        </section>
+        <div>
+          <button className="location-button" type="button" onClick={shareSky}>Share sky</button>
+          <p className="location-feedback" role="status">{shareMessage}</p>
+          {copyableUrl && <input className="control-select" aria-label="Sky link"
+            readOnly value={copyableUrl} onFocus={(event) => event.currentTarget.select()} />}
+        </div>
+      </div>
       <div className="atlas-map">
         <div className="sky-view">
           <svg ref={chartRef} className={panoramic ? 'sky-chart sky-chart-panoramic' : 'sky-chart'}
@@ -336,8 +440,26 @@ export default function AtlasObservation({ location, mode, now, projection }: {
             {chartDirections.map(({ label, x, y }) => (
               <text key={label} className="sky-direction" x={x} y={y} aria-hidden="true">{label}</text>
             ))}
+            {activePath && cameraView && (
+              <g className="observation-path" aria-hidden="true">
+                <path d={pathLines} />
+                {activePath.marks.map((mark) => {
+                  const point = mark.altitude > 0 ? cameraView.project(mark) : null
+                  return point && (
+                    <g key={mark.time.toMillis()}>
+                      <circle cx={point.x} cy={point.y} r="3" />
+                      <text x={point.x + (point.x > bounds.width - 110 ? -7 : 7)}
+                        y={point.y < 22 ? point.y + 16 : point.y - 7}
+                        textAnchor={point.x > bounds.width - 110 ? 'end' : 'start'}>
+                        {pathTimeLabel(mark.time)}
+                      </text>
+                    </g>
+                  )
+                })}
+              </g>
+            )}
             {plottedFigures.map(({ figure, path, label }) => {
-              const select = () => setSelection({ type: 'constellation', id: figure.id })
+              const select = () => selectObject({ type: 'constellation', id: figure.id })
               return (
                 <g key={figure.id} className="sky-constellation" role="button" tabIndex={0}
                   aria-label={`${figure.name} constellation`} aria-pressed={selectedFigure?.id === figure.id}
@@ -371,7 +493,7 @@ export default function AtlasObservation({ location, mode, now, projection }: {
             {plottedTargets.map(({ object, point: { x, y } }) => {
               const star = 'magnitude' in object
               const moon = !star && object.type === 'Natural satellite'
-              const select = () => setSelection(star ? { type: 'star', id: object.id } :
+              const select = () => selectObject(star ? { type: 'star', id: object.id } :
                 { type: 'body', id: object.id })
               return (
                 <g key={object.id} className={star ? 'sky-target' : 'sky-target sky-body'} role="button" tabIndex={0}
@@ -442,6 +564,22 @@ export default function AtlasObservation({ location, mode, now, projection }: {
                   </dl>
                   <p>{selectedPosition.altitude > 0 ? 'Above the geometric horizon' :
                     selectedPosition.altitude < 0 ? 'Below the geometric horizon' : 'On the geometric horizon'}</p>
+                  <button className="location-button" type="button" aria-expanded={Boolean(activePath)}
+                    onClick={activePath ? () => setPath(null) : showPath}>
+                    {activePath ? 'Hide path' : 'Show path'}
+                  </button>
+                  {activePath && (
+                    <div className="path-controls">
+                      <label className="control">
+                        <span className="control-label">Observation time</span>
+                        <input type="range" min={activePath.start.toMillis()} max={activePath.end.toMillis()}
+                          step={60_000} value={pathMillis} aria-valuetext={pathTimeLabel(time)}
+                          onChange={(event) => scrubPath(event.target.valueAsNumber)} />
+                      </label>
+                      <p>{pathTimeLabel(activePath.start)} – {pathTimeLabel(activePath.end)}</p>
+                      {!activePath.visible && <p>Below the geometric horizon throughout the selected evening.</p>}
+                    </div>
+                  )}
                 </>
               ) : (
                 <>

@@ -676,3 +676,29 @@ h1 {
 .sky-moon-disc, .sky-planet-core { fill: var(--text-primary); }
 .sky-moon-crater { fill: var(--stroke-muted); stroke: none; }
 .sky-planet-core { stroke: none; }
+
+.custom-observation { margin-bottom: var(--space-3); }
+.path-controls { margin-top: var(--space-3); }
+.path-controls input { width: 100%; accent-color: var(--accent-gold-soft); }
+.path-controls p { font-size: 13px; }
+.observation-path { pointer-events: none; color: var(--accent-gold-soft); }
+.observation-path path { fill: none; stroke: currentColor; stroke-width: 2; stroke-dasharray: 4 3; }
+.observation-path circle, .observation-path text { fill: currentColor; }
+.observation-path text { font-size: 12px; paint-order: stroke; stroke: #11152b; stroke-width: 3px; }
+
+.atlas-evening {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.tonight-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+}
