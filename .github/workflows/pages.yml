@@ -51,7 +51,7 @@ jobs:
 
   smoke:
     needs: deploy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SMOKE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
     steps:
