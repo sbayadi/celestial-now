@@ -149,12 +149,16 @@ export function NatalChart({ storageKey }: { storageKey: string }) {
           )}
           <div className="natal-actions">
             <button className="primary-link" disabled={!!pending} type="submit">Generate Natal Chart</button>
-            <button className="location-button" disabled={!result || result === saved || !!pending} type="button" onClick={save}>
+            <button className="location-button" disabled={!result || result === saved || !!pending} type="button" onClick={save}
+              aria-describedby="natal-save-privacy">
               Save on this device
             </button>
             <button className="location-button" disabled={!!pending || (!saved && !result && birth === emptyBirth)}
               type="button" onClick={clear}>Clear birth data and chart</button>
           </div>
+          <p id="natal-save-privacy" className="profile-description">
+            Saved birth details stay in this browser after you log out. To remove them, use Clear saved profile data.
+          </p>
         </form>
         <p className="natal-note" role="status">{status}</p>
         {error && <p className="natal-error" role="alert">{error}</p>}
